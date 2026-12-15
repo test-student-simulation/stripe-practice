@@ -1,69 +1,95 @@
-import Image from "next/image";
+import Link from "next/link";
+import type Stripe from "stripe";
+import { connection } from "next/server";
+import { createClient } from "@/utils/supabase/server";
+import { getPremiumPrice } from "@/utils/stripe/server";
+import { signOut, startCheckout } from "@/app/actions";
 
-export default function Home() {
+// このページは開くたびにログイン状態を確かめるので、あらかじめ作っておかない
+export const instant = false;
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ message?: string }>;
+}) {
+  // ここから先は、ページを開いた人ごとに、そのときに処理する
+  await connection();
+
+  const supabase = await createClient();
+  // ログインしているかどうかを確かめる（ログインしていなければ data は null）
+  const { data } = await supabase.auth.getClaims();
+
+  // ログインしていれば、購入済みかどうかを確かめる（RLSで自分の行だけ読める）
+  let purchased = false;
+  if (data) {
+    const { data: purchase } = await supabase
+      .from("purchases")
+      .select("user_id")
+      .eq("user_id", data.claims.sub)
+      .maybeSingle();
+    purchased = purchase !== null;
+  }
+
+  // 商品名と金額は、Stripeのダッシュボードから読み込む
+  const price = await getPremiumPrice();
+  const product = price?.product as Stripe.Product | undefined;
+
+  const { message } = await searchParams;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main className="p-8">
+      <h1 className="text-2xl font-bold">stripe-practice</h1>
+      <p className="mt-2">Stripeで購入を試すアプリです。</p>
+      <ul className="mt-4 list-disc pl-6">
+        <li>
+          {data ? (
+            <form action={signOut}>
+              <button className="cursor-pointer text-blue-500 underline">ログアウト</button>
+            </form>
+          ) : (
+            <Link href="/login" className="text-blue-500 underline">
+              ログイン
+            </Link>
+          )}
+        </li>
+        <li>
+          <Link href="/private" className="text-blue-500 underline">
+            会員ページ（ログインした人だけ）
+          </Link>
+        </li>
+        <li>
+          <Link href="/premium" className="text-blue-500 underline">
+            プレミアムページ（購入した人だけ）
+          </Link>
+        </li>
+      </ul>
+
+      <section className="mt-8 max-w-sm rounded border p-4">
+        {price ? (
+          <>
+            <h2 className="text-xl font-bold">{product?.name}</h2>
+            {/* 価格は円（JPY）で作った前提。円は小数点がないので、unit_amount がそのまま金額 */}
+            <p className="mt-2">{price.unit_amount}円</p>
+            {!data ? (
+              <Link href="/login?next=/checkout" className="mt-4 inline-block text-blue-500 underline">
+                ログインして購入
+              </Link>
+            ) : purchased ? (
+              <Link href="/premium" className="mt-4 inline-block text-blue-500 underline">
+                購入済みです。プレミアムページへ
+              </Link>
+            ) : (
+              <form action={startCheckout} className="mt-4">
+                <button className="cursor-pointer rounded bg-blue-500 px-6 py-2 text-white">購入する</button>
+              </form>
+            )}
+          </>
+        ) : (
+          <p>商品が見つかりません。lookup key を確認してください。</p>
+        )}
+      </section>
+      {message && <p className="mt-4">{message}</p>}
+    </main>
   );
 }
